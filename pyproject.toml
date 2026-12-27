@@ -4,6 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 include-package-data = false
+py-modules = ["jackknify_cli"]
 
 [project]
 name = "jackknify"
@@ -20,7 +21,11 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
-dependencies = ["casatools","casatasks","casadata","interferopy","numpy","scipy","astropy","matplotlib","ipython","tqdm"]
+# casatasks 6.7 imports six.moves when loading the imaging tasks.
+dependencies = ["casatools","casatasks","casadata","interferopy","numpy","scipy","astropy","matplotlib","ipython","tqdm","six"]
+
+[project.scripts]
+jackknify = "jackknify_cli:main"
 
 [project.optional-dependencies]
 jax = ["jax","jax-finufft"]
