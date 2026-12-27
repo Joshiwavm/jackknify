@@ -1,5 +1,6 @@
 from casatasks import tclean, exportfits
 import os
+import shutil
 import tqdm
 from astropy.io import fits
 from IPython.display import clear_output
@@ -19,6 +20,8 @@ class Jack:
                  test: bool = False,
                  update_weights: bool = False,
                  flip_per_channel: bool = False,
+                 data_col: str = None,
+                 data_desc_ids: list = None,
                  ):
         
         # initialize variables
@@ -32,6 +35,8 @@ class Jack:
         self.fields         = fields
         self.spws           = spws
         self.vis_input      = fname
+        self.data_col       = data_col
+        self.data_desc_ids  = data_desc_ids
         self.outdir         = outdir
 
         if not os.path.exists(self.outdir):
@@ -42,8 +47,9 @@ class Jack:
         return MSmanager(filename_in = self.vis_input, 
                          filename_out = self.vis_output,
                          outdir = self.outdir+'ms_files/',
-                         spws = self.spws, 
-                         fields = self.fields, 
+                         spws = self.spws if self.data_desc_ids is None else self.data_desc_ids,
+                         fields = self.fields,
+                         data_col = self.data_col.lower() if self.data_col else "data",
                         )
     
     @property
@@ -124,15 +130,20 @@ class Jack:
         if not os.path.exists(self.outfile):
             os.makedirs(self.outfile)
         
-        self.outfile = self.outfile + '{0}'.format(vis.split('/')[-1])
-        self.outfile = self.outfile.replace('.ms','.im')
+        self.outfile += os.path.basename(vis).replace('.ms', '.im')
 
         spw = ''
-        for i,sp in enumerate(np.array(self.manager.spws).flatten()):
+        for i,sp in enumerate(np.array(self.spws).flatten()):
             if not i ==0: spw += ','+sp
             else: spw += sp
 
-        tclean( vis         =                                  vis, 
+        # For an explicit input column, image only the jackknifed DATA
+        # from the selected fields. Keep CASA defaults for existing callers.
+        selection = {}
+        if self.data_col is not None:
+            selection = dict(datacolumn="data", field=",".join(map(str, self.fields)))
+
+        tclean( vis         =                                  vis,
                 imagename   =                         self.outfile,  
                 niter       =                                    0, 
                 spw         =                                  spw,
@@ -141,19 +152,15 @@ class Jack:
                 gridder     =                           'standard', 
                 weighting   =                            'natural', 
                 reffreq     =                              reffreq,
-                specmode    =                               'cube')     
+                specmode    =                               'cube',
+                **selection)
         
         exportfits(imagename = self.outfile + '.image', 
                    fitsimage = self.outfile + '.fits', 
                    overwrite = True)
         
-        os.system('rm -rf {0}.pb'.format(self.outfile))
-        os.system('rm -rf {0}.psf'.format(self.outfile))
-        os.system('rm -rf {0}.model'.format(self.outfile))
-        os.system('rm -rf {0}.weight'.format(self.outfile))
-        os.system('rm -rf {0}.residual'.format(self.outfile))
-        os.system('rm -rf {0}.image'.format(self.outfile))
-        os.system('rm -rf {0}.sumwt'.format(self.outfile))
+        for suffix in ('.pb', '.psf', '.model', '.weight', '.residual', '.image', '.sumwt'):
+            shutil.rmtree(self.outfile + suffix, ignore_errors=True)
 
     def knife(self,
               samples: int = 1,

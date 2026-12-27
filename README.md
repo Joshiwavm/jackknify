@@ -45,6 +45,29 @@ or from the source
     pip install -e .
 
 
+## Command line
+
+For the Glass-z13 Measurement Set in the [jackknife tutorial](https://joshiwavm.github.io/jackknify/notebooks/HowToJackknife.html), run
+
+```sh
+jackknify --msname data/Glass-z13.ms --data-col DATA \
+    --field 3 --spws 0 --band Band7 --array C7 \
+    --iters 3 --seed 42 --outdir noise
+```
+
+This produces three Measurement Sets in `noise/ms_files/` and their FITS cubes in
+`noise/cubes/`, using seeds 42, 43 and 44. Choose a new output directory outside
+the input Measurement Set. Each iteration copies the input, so allow disk space
+for all the copies and images.
+
+Use the field ID, spectral windows, band and array configuration of your observation.
+For multiple windows, pass e.g. `--spws 0 1`. Each selected window must have a
+single data description ID and a pair of parallel hands (XX/YY or RR/LL).
+The CLI looks up these IDs from
+the Measurement Set. The input column can be `DATA` (default) or
+`CORRECTED_DATA`. The jackknifed visibilities go into the `DATA` column of each
+copy, which is also used for imaging. Run `jackknify --help` for all options.
+
 ## Dependencies
 
 ``jackknify`` uses ``casatask`` and ``casatools`` to interface with CASA measurements. ``casatask`` and ``casatools`` requires ``casadata`` to load. Sadly, this is a  ~350 MB sized file making the installment a bit slow. Further, when performing line searches, we make use of the package ``interferopy``, which is a Python-based package for common tasks used in the observational radio/mm interferometry data analysis.

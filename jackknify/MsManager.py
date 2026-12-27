@@ -1,3 +1,4 @@
+from contextlib import closing, contextmanager
 import shutil
 import numpy as np
 import os
@@ -12,12 +13,14 @@ class MSmanager:
                     outdir,
                     spws, 
                     fields,
+                    data_col="data",
                 ):
       
         self.ms_file  = filename_in
         self.ms_save  = filename_out
         self.spws     = spws
         self.fields   = fields
+        self.data_col = data_col
 
         self.ms_copydir = outdir
         self.ms_modelfile = self.ms_copydir + self.ms_file.split('/')[-1]
@@ -25,6 +28,17 @@ class MSmanager:
         if not os.path.exists(self.ms_copydir):
             os.makedirs(self.ms_copydir)
         
+    @contextmanager
+    def _selection(self, field, ddid, writable=False):
+        with closing(casatools.ms()) as ms:
+            path = self.ms_modelfile if writable else self.ms_file
+            ms.open(path, nomodify=not writable)
+            if (not ms.selectinit(datadescid=int(ddid))
+                    or not ms.select({'field_id': int(field)})
+                    or not ms.nrow(selected=True)):
+                raise ValueError(f"No data for field {field} and data description {ddid}")
+            yield ms
+
     def uvdata_loader(self):
 
         UVreal = np.empty(0)
@@ -38,24 +52,19 @@ class MSmanager:
 
         
         for f, field in enumerate(self.fields):
-            for s, spw in enumerate(self.spws[f]):                
-                ms=casatools.ms()
-                ms.open(self.ms_file)
-                ms.selectinit(reset=True)
-                ms.selectinit(datadescid=int(spw))
-                ms.select({'field_id': int(field)})
-                
-                rec = ms.getdata(['u','v','data','weight'])
-                uvreal = ((rec['data'][0][:].real+rec['data'][1][:].real)/2.0)
-                uvimag = ((rec['data'][0][:].imag+rec['data'][1][:].imag)/2.0)
+            for ddid in self.spws[f]:
+                with self._selection(field, ddid) as ms:
+                    rec = ms.getdata(['u', 'v', self.data_col, 'weight'])
+                    freqs = ms.range('chan_freq')['chan_freq'][:,0]
+                if self.data_col not in rec:
+                    raise ValueError(f"Missing visibility column {self.data_col}")
+                data = rec[self.data_col]
+                uvreal = (data[0].real + data[1].real) / 2.0
+                uvimag = (data[0].imag + data[1].imag) / 2.0
                 uvwght = 4.0/(1.0/rec['weight'][0]+1.0/rec['weight'][1])
-                
+
                 u = rec['u']
                 v = rec['v']
-                freqs  = ms.range('chan_freq')['chan_freq'][:,0]                
-                
-                ms.close()
-            
                 uwave  = (u.reshape(-1,1)*freqs/const.c.value)
                 vwave  = (v.reshape(-1,1)*freqs/const.c.value)
                 
@@ -81,36 +90,24 @@ class MSmanager:
     
     def model_to_ms(self, model, sigma = None):
         
-        try: shutil.copytree(self.ms_file, self.ms_modelfile)
-        except:pass
+        shutil.copytree(self.ms_file, self.ms_modelfile)
     
-        ms = casatools.ms()
-        ms.open(self.ms_modelfile,nomodify=False)
-        
         index = 0
         for f, field in enumerate(self.fields):
-            for s, spw in enumerate(self.spws[f]):
+            for ddid in self.spws[f]:
+                with self._selection(field, ddid, writable=True) as ms:
+                    rec = ms.getdata(['data', 'weight'])
+                    shape = rec['data'].shape[1:]
+                    count = np.prod(shape)
+                    values = model[index:index+count].reshape(shape)
+                    rec['data'] = np.array([values, values])
 
-                ms.selectinit(datadescid=int(spw))
-                ms.select({'field_id': int(field)})
+                    if sigma is not None:
+                        self.wgts = np.zeros_like(rec['weight']) + 1/sigma**2
+                        rec['weight'] = self.wgts
 
-                rec = ms.getdata(['data', 'weight'])
-                freqs = ms.range('chan_freq')['chan_freq'][:,0]
-
-                uvreal = (model[index:index+len(rec['data'][0][0]) * len(freqs)].real).reshape(len(freqs), len(rec['data'][0][0])) 
-                uvimag = (model[index:index+len(rec['data'][0][0]) * len(freqs)].imag).reshape(len(freqs), len(rec['data'][0][0])) 
-                
-                rec['data'] = np.array([(uvreal+1.0j*uvimag),(uvreal+1.0j*uvimag)])
-
-                if sigma != None:
-                    self.wgts  = rec['weight']
-                    self.wgts  = np.zeros_like(self.wgts) + 1/sigma**2
-                    rec['weight'] = self.wgts
-                
-                ms.putdata(rec)
-                ms.reset()
-                
-                index += len(rec['data'][0][0]) * len(freqs)
-        ms.close()
+                    if not ms.putdata(rec):
+                        raise RuntimeError(f"Failed to write {self.ms_modelfile}")
+                    index += count
 
         os.rename(self.ms_modelfile, self.ms_copydir + self.ms_save.split('/')[-1])
